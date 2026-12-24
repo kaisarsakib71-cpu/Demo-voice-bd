@@ -67,6 +67,7 @@ export function useVoiceClient({ profile, audioSettings }: UseVoiceClientArgs) {
   const [queueCount, setQueueCount] = useState(0);
 
   const [activeRoomId, setActiveRoomId] = useState<RoomId | null>("home");
+  const [inLoungeCall, setInLoungeCall] = useState<boolean>(true);
   const [roomPeers, setRoomPeers] = useState<PeerState[]>([]);
 
   const [isSearchingDuo, setIsSearchingDuo] = useState(false);
@@ -106,6 +107,8 @@ export function useVoiceClient({ profile, audioSettings }: UseVoiceClientArgs) {
   pttPressedRef.current = pttPressed;
   const activeRoomIdRef = useRef<RoomId | null>(activeRoomId);
   activeRoomIdRef.current = activeRoomId;
+  const inLoungeCallRef = useRef<boolean>(inLoungeCall);
+  inLoungeCallRef.current = inLoungeCall;
 
   const keyPairRef = useRef<E2EEKeyPair | null>(null);
   const workerRef = useRef<Worker | null>(null);
@@ -784,9 +787,9 @@ export function useVoiceClient({ profile, audioSettings }: UseVoiceClientArgs) {
 
       ws.onopen = () => {
         setWsConnected(true);
-        // Re-join current room automatically on connect/reconnect
+        // Re-join current room automatically on connect/reconnect if user has not disconnected
         const roomToJoin = activeRoomIdRef.current;
-        if (roomToJoin) {
+        if (roomToJoin && inLoungeCallRef.current) {
           ws.send(
             JSON.stringify({
               type: "room:join",
@@ -838,6 +841,15 @@ export function useVoiceClient({ profile, audioSettings }: UseVoiceClientArgs) {
           const selfId = myPeerIdRef.current;
           if (!selfId) return;
 
+          const self = peersList.find((p) => p.peerId === selfId);
+          if (self) {
+            setIsMuted(self.isMuted);
+            if (processedTrackRef.current) {
+              processedTrackRef.current.enabled = !self.isMuted && !isDeafenedRef.current;
+            }
+            setActiveRoomId(self.seatId?.startsWith("talk-") ? "home" : "hangout");
+          }
+
           const activeSet = new Set(peersList.map((p) => p.peerId));
           for (const existingId of Array.from(peerConnsRef.current.keys())) {
             if (!activeSet.has(existingId)) {
@@ -858,6 +870,13 @@ export function useVoiceClient({ profile, audioSettings }: UseVoiceClientArgs) {
           setRoomPeers((prev) =>
             prev.map((p) => (p.peerId === updated.peerId ? updated : p))
           );
+          if (updated.peerId === myPeerIdRef.current) {
+            setIsMuted(updated.isMuted);
+            if (processedTrackRef.current) {
+              processedTrackRef.current.enabled = !updated.isMuted && !isDeafenedRef.current;
+            }
+            setActiveRoomId(updated.seatId?.startsWith("talk-") ? "home" : "hangout");
+          }
           return;
         }
 
@@ -881,6 +900,7 @@ export function useVoiceClient({ profile, audioSettings }: UseVoiceClientArgs) {
           const match = msg.match as DuoMatchInfo;
           setIsSearchingDuo(false);
           setDuoMatch(match);
+          setInLoungeCall(false);
           setActiveRoomId(null);
           setRoomPeers([]);
           setPartnerRevealedProfile(null);
@@ -1061,15 +1081,20 @@ export function useVoiceClient({ profile, audioSettings }: UseVoiceClientArgs) {
 
   const joinRoom = useCallback(
     async (roomId: RoomId, seatId?: string | null) => {
-      if (!micActive) {
+      if (roomId === "home" && !micActive) {
         await startMicrophone();
       }
+      const wasInLounge = activeRoomIdRef.current !== null && inLoungeCallRef.current;
       setIsSearchingDuo(false);
       setDuoMatch(null);
       setPartnerRevealedProfile(null);
       setActiveIcebreaker(null);
-      setChatMessages([]);
-      closeAllPeerConnections();
+      if (!wasInLounge) {
+        setChatMessages([]);
+        closeAllPeerConnections();
+      }
+      setInLoungeCall(true);
+      inLoungeCallRef.current = true;
       setActiveRoomId(roomId);
       sendWs({
         type: "room:join",
@@ -1077,7 +1102,7 @@ export function useVoiceClient({ profile, audioSettings }: UseVoiceClientArgs) {
         seatId,
         profile: profileRef.current,
         e2eeFrameCapable: frameE2EECapable,
-        isMuted: isMutedRef.current,
+        isMuted: roomId === "hangout" ? true : false,
       });
     },
     [closeAllPeerConnections, frameE2EECapable, micActive, sendWs, startMicrophone]
@@ -1085,18 +1110,25 @@ export function useVoiceClient({ profile, audioSettings }: UseVoiceClientArgs) {
 
   const selectSeat = useCallback(
     async (seatId: string | null) => {
-      if (!micActive) {
+      if (!inLoungeCallRef.current) {
+        const targetRoom: RoomId = seatId?.startsWith("listen-") ? "hangout" : "home";
+        await joinRoom(targetRoom, seatId);
+        return;
+      }
+      if (seatId?.startsWith("talk-") && !micActive) {
         await startMicrophone();
       }
       sendWs({ type: "room:seat", seatId });
     },
-    [micActive, sendWs, startMicrophone]
+    [joinRoom, micActive, sendWs, startMicrophone]
   );
 
   const joinRandomDuo = useCallback(async () => {
     if (!micActive) {
       await startMicrophone();
     }
+    setInLoungeCall(false);
+    inLoungeCallRef.current = false;
     setActiveRoomId(null);
     setRoomPeers([]);
     setDuoMatch(null);
@@ -1126,7 +1158,54 @@ export function useVoiceClient({ profile, audioSettings }: UseVoiceClientArgs) {
     joinRoom("home");
   }, [joinRoom, sendWs]);
 
+  const disconnectVoice = useCallback(() => {
+    setInLoungeCall(false);
+    inLoungeCallRef.current = false;
+    setIsSearchingDuo(false);
+    setDuoMatch(null);
+    setPartnerRevealedProfile(null);
+    setActiveIcebreaker(null);
+    setRoomPeers([]);
+
+    sendWs({ type: "duo:queue-leave" });
+    sendWs({ type: "duo:leave" });
+    sendWs({ type: "room:leave" });
+
+    closeAllPeerConnections();
+
+    if (rawMicStreamRef.current) {
+      rawMicStreamRef.current.getTracks().forEach((t) => t.stop());
+      rawMicStreamRef.current = null;
+    }
+    processedTrackRef.current = null;
+    micGainRef.current = null;
+    localAnalyserRef.current = null;
+    destNodeRef.current = null;
+
+    setMicActive(false);
+    setIsMuted(true);
+    setIsSpeaking(false);
+    setMicLevel(0);
+    if (!activeRoomIdRef.current) {
+      setActiveRoomId("home");
+    }
+  }, [closeAllPeerConnections, sendWs]);
+
+  const reconnectVoice = useCallback(async () => {
+    const targetRoom: RoomId = activeRoomIdRef.current ?? "home";
+    await joinRoom(targetRoom);
+  }, [joinRoom]);
+
   const toggleMute = useCallback(async () => {
+    if (!inLoungeCallRef.current && !duoMatch) {
+      await reconnectVoice();
+      return;
+    }
+    if (activeRoomIdRef.current === "hangout") {
+      // Listener wants to speak -> request open Central Talk Slot in Stranger Lounge
+      await joinRoom("home");
+      return;
+    }
     if (!micActive) {
       const ok = await startMicrophone();
       if (!ok) return;
@@ -1140,7 +1219,7 @@ export function useVoiceClient({ profile, audioSettings }: UseVoiceClientArgs) {
       processedTrackRef.current.enabled = !next && !isDeafenedRef.current;
     }
     sendWs({ type: "peer:update", isMuted: next });
-  }, [micActive, sendWs, startMicrophone]);
+  }, [duoMatch, joinRoom, micActive, reconnectVoice, sendWs, startMicrophone]);
 
   const toggleDeafen = useCallback(() => {
     const next = !isDeafenedRef.current;
@@ -1238,8 +1317,11 @@ export function useVoiceClient({ profile, audioSettings }: UseVoiceClientArgs) {
     [sendWs]
   );
 
+  const inVoiceCall = inLoungeCall || isSearchingDuo || Boolean(duoMatch);
+
   return {
     wsConnected,
+    inVoiceCall,
     myPeerId,
     rooms,
     totalOnline,
@@ -1267,6 +1349,8 @@ export function useVoiceClient({ profile, audioSettings }: UseVoiceClientArgs) {
     joinRandomDuo,
     cancelRandomDuo,
     leaveDuoToLounge,
+    disconnectVoice,
+    reconnectVoice,
     toggleMute,
     toggleDeafen,
     setPeerVolume,

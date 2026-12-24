@@ -1,4 +1,4 @@
-export type RoomId = "home" | "hangout" | "chill" | "gaming";
+export type RoomId = "home" | "hangout";
 
 export type ViewMode = "lounge" | "duo";
 
@@ -41,6 +41,7 @@ export interface RoomSeatCoord {
   x: number;
   y: number;
   label: string;
+  role: "talk" | "listen";
 }
 
 export interface RoomMeta {

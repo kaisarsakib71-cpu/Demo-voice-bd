@@ -21,7 +21,10 @@ interface ConnectedPeer {
   avatar: AvatarStyle;
   interests: string[];
   bio: string;
+  /** Which UI mode the user picked ("home" = talk, "hangout" = listen) */
   roomId: RoomId | null;
+  /** True when user is inside the unified live voice lounge */
+  inLounge: boolean;
   seatId: string | null;
   duoRoomId: string | null;
   isMuted: boolean;
@@ -42,30 +45,31 @@ interface DuoSession {
   matchedAt: number;
 }
 
+const TALK_SEAT_IDS = ["talk-1", "talk-2", "talk-3", "talk-4"];
+const LISTEN_SEAT_IDS = [
+  "listen-1",
+  "listen-2",
+  "listen-3",
+  "listen-4",
+  "listen-5",
+  "listen-6",
+  "listen-7",
+  "listen-8",
+];
+const ALL_SEAT_IDS = new Set([...TALK_SEAT_IDS, ...LISTEN_SEAT_IDS]);
+
 const ROOM_DEFS: ServerRoomDef[] = [
   {
     id: "home",
-    name: "Midnight Loft",
-    subtitle: "Open lounge for casual late-night talks & meeting new voices",
-    ambientTag: "Open Lounge",
+    name: "Stranger Lounge",
+    subtitle: "4 central sofa seats where everyone can turn on their mic and talk live!",
+    ambientTag: "Mic On · 4 Talk Slots",
   },
   {
     id: "hangout",
-    name: "Quiet Hangout",
-    subtitle: "Low-key chill vibes, acoustic chats, and calm conversation",
-    ambientTag: "Chill Vibes",
-  },
-  {
-    id: "chill",
-    name: "Study & Focus",
-    subtitle: "Body-doubling, quiet coworking, and soft break-time voice chat",
-    ambientTag: "Focus Room",
-  },
-  {
-    id: "gaming",
-    name: "Squad Voice",
-    subtitle: "Low-latency squad comms, co-op lobbies, and anime/game talk",
-    ambientTag: "Low Latency",
+    name: "Just Listen",
+    subtitle: "Chill on the side sofas & beanbags — muted listener seats around the room.",
+    ambientTag: "Listener Mode",
   },
 ];
 
@@ -95,10 +99,10 @@ function serializePeerForRoom(p: ConnectedPeer) {
   };
 }
 
-function getRoomPeers(roomId: RoomId): ConnectedPeer[] {
+function getLoungePeers(): ConnectedPeer[] {
   const list: ConnectedPeer[] = [];
   for (const p of peers.values()) {
-    if (p.roomId === roomId) {
+    if (p.inLounge) {
       list.push(p);
     }
   }
@@ -106,12 +110,16 @@ function getRoomPeers(roomId: RoomId): ConnectedPeer[] {
 }
 
 function getRoomSummaries() {
+  const loungePeers = getLoungePeers();
+  const talkPeers = loungePeers.filter((p) => p.seatId?.startsWith("talk-"));
+  const listenPeers = loungePeers.filter((p) => !p.seatId?.startsWith("talk-"));
+
   return ROOM_DEFS.map((def) => {
-    const roomPeers = getRoomPeers(def.id);
+    const count = def.id === "home" ? talkPeers.length : listenPeers.length;
     return {
       ...def,
-      onlineCount: roomPeers.length,
-      seatedCount: roomPeers.filter((p) => p.seatId !== null).length,
+      onlineCount: count,
+      seatedCount: count,
     };
   });
 }
@@ -128,13 +136,13 @@ function broadcastGlobalSummary(): void {
   }
 }
 
-function broadcastRoomState(roomId: RoomId): void {
-  const roomPeers = getRoomPeers(roomId);
-  const serialized = roomPeers.map(serializePeerForRoom);
-  for (const p of roomPeers) {
+function broadcastLoungeState(): void {
+  const loungePeers = getLoungePeers();
+  const serialized = loungePeers.map(serializePeerForRoom);
+  for (const p of loungePeers) {
     safeSend(p.ws, {
       type: "room:state",
-      roomId,
+      roomId: p.roomId ?? "home",
       peers: serialized,
     });
   }
@@ -168,24 +176,22 @@ function leaveCurrentDuo(peer: ConnectedPeer, notifyPartner = true): void {
   }
 }
 
-function leaveCurrentRoom(peer: ConnectedPeer): void {
-  if (!peer.roomId) return;
-  const prevRoom = peer.roomId;
+function leaveLounge(peer: ConnectedPeer): void {
+  if (!peer.inLounge) return;
+  peer.inLounge = false;
   peer.roomId = null;
   peer.seatId = null;
 
-  const remaining = getRoomPeers(prevRoom);
-  for (const other of remaining) {
+  for (const other of getLoungePeers()) {
     safeSend(other.ws, {
       type: "room:peer-left",
-      roomId: prevRoom,
+      roomId: "home",
       peerId: peer.peerId,
     });
   }
 }
 
 function tryMatchDuo(peer: ConnectedPeer): boolean {
-  // Prefer someone who wasn't just matched with this peer, if multiple people wait
   let matchIdx = duoQueue.findIndex((id) => {
     if (id === peer.peerId) return false;
     const candidate = peers.get(id);
@@ -236,7 +242,6 @@ function tryMatchDuo(peer: ConnectedPeer): boolean {
   );
   const mutualInterests = mutual.length > 0 ? mutual : ["Live Voice Chat", "Spontaneous Talk"];
 
-  // Partner waited first -> Partner is initiator
   safeSend(partner.ws, {
     type: "duo:matched",
     match: {
@@ -330,17 +335,52 @@ function applyProfileUpdate(peer: ConnectedPeer, msg: Record<string, unknown>) {
     peer.bio = sanitizeText(msg.bio, 140, peer.bio);
   }
   if (typeof msg.isMuted === "boolean") {
-    peer.isMuted = msg.isMuted;
+    // Listener seats stay muted
+    peer.isMuted = peer.seatId?.startsWith("listen-") ? true : msg.isMuted;
   }
   if (typeof msg.isDeafened === "boolean") {
     peer.isDeafened = msg.isDeafened;
   }
   if (typeof msg.isSpeaking === "boolean") {
-    peer.isSpeaking = msg.isSpeaking;
+    peer.isSpeaking = peer.isMuted ? false : msg.isSpeaking;
   }
   if (typeof msg.e2eeFrameCapable === "boolean") {
     peer.e2eeFrameCapable = msg.e2eeFrameCapable;
   }
+}
+
+function assignSeatForMode(
+  mode: RoomId,
+  takenSeats: Set<string>,
+  currentSeat: string | null
+): { seatId: string | null; isListener: boolean } {
+  if (mode === "hangout") {
+    if (currentSeat && currentSeat.startsWith("listen-") && !takenSeats.has(currentSeat)) {
+      return { seatId: currentSeat, isListener: true };
+    }
+    for (const candidate of LISTEN_SEAT_IDS) {
+      if (!takenSeats.has(candidate)) {
+        return { seatId: candidate, isListener: true };
+      }
+    }
+    return { seatId: null, isListener: true };
+  }
+
+  // mode === "home": prefer the 4 central talk seats first; overflow to listener seats if all 4 full
+  if (currentSeat && currentSeat.startsWith("talk-") && !takenSeats.has(currentSeat)) {
+    return { seatId: currentSeat, isListener: false };
+  }
+  for (const candidate of TALK_SEAT_IDS) {
+    if (!takenSeats.has(candidate)) {
+      return { seatId: candidate, isListener: false };
+    }
+  }
+  for (const candidate of LISTEN_SEAT_IDS) {
+    if (!takenSeats.has(candidate)) {
+      return { seatId: candidate, isListener: true };
+    }
+  }
+  return { seatId: null, isListener: true };
 }
 
 async function startServer(): Promise<void> {
@@ -380,6 +420,7 @@ async function startServer(): Promise<void> {
       interests: ["Music", "Chill"],
       bio: "Hanging out in Stranger Lounge.",
       roomId: null,
+      inLounge: false,
       seatId: null,
       duoRoomId: null,
       isMuted: false,
@@ -424,14 +465,11 @@ async function startServer(): Promise<void> {
       }
 
       if (type === "room:join") {
-        const requestedRoom = msg.roomId as RoomId;
-        if (!VALID_ROOM_IDS.has(requestedRoom)) return;
+        const requestedMode = msg.roomId as RoomId;
+        if (!VALID_ROOM_IDS.has(requestedMode)) return;
 
         removeFromQueue(peer.peerId);
         leaveCurrentDuo(peer, true);
-        if (peer.roomId && peer.roomId !== requestedRoom) {
-          leaveCurrentRoom(peer);
-        }
 
         if (msg.profile && typeof msg.profile === "object") {
           applyProfileUpdate(peer, msg.profile as Record<string, unknown>);
@@ -439,58 +477,81 @@ async function startServer(): Promise<void> {
         if (typeof msg.e2eeFrameCapable === "boolean") {
           peer.e2eeFrameCapable = msg.e2eeFrameCapable;
         }
-        if (typeof msg.isMuted === "boolean") {
-          peer.isMuted = msg.isMuted;
+
+        const wasInLounge = peer.inLounge;
+        peer.inLounge = true;
+        peer.roomId = requestedMode;
+        if (!wasInLounge) {
+          peer.joinedAt = Date.now();
         }
 
-        peer.roomId = requestedRoom;
-        peer.joinedAt = Date.now();
+        const others = getLoungePeers().filter((p) => p.peerId !== peer.peerId);
+        const takenSeats = new Set(others.map((p) => p.seatId).filter(Boolean) as string[]);
 
-        // Assign requested seat if free, or auto-assign first available seat 1..12
-        const currentRoomPeers = getRoomPeers(requestedRoom).filter((p) => p.peerId !== peer.peerId);
-        const takenSeats = new Set(currentRoomPeers.map((p) => p.seatId).filter(Boolean));
-
-        if (typeof msg.seatId === "string" && !takenSeats.has(msg.seatId)) {
+        if (
+          typeof msg.seatId === "string" &&
+          ALL_SEAT_IDS.has(msg.seatId) &&
+          !takenSeats.has(msg.seatId)
+        ) {
           peer.seatId = msg.seatId;
-        } else if (msg.seatId === null) {
-          peer.seatId = null;
-        } else if (!peer.seatId || takenSeats.has(peer.seatId)) {
-          let assigned: string | null = null;
-          for (let i = 1; i <= 12; i++) {
-            const candidate = `seat-${i}`;
-            if (!takenSeats.has(candidate)) {
-              assigned = candidate;
-              break;
-            }
+          if (msg.seatId.startsWith("listen-")) {
+            peer.roomId = "hangout";
+            peer.isMuted = true;
+            peer.isSpeaking = false;
+          } else {
+            peer.roomId = "home";
+            peer.isMuted = typeof msg.isMuted === "boolean" ? msg.isMuted : false;
           }
-          peer.seatId = assigned;
+        } else {
+          const assigned = assignSeatForMode(requestedMode, takenSeats, peer.seatId);
+          peer.seatId = assigned.seatId;
+          if (assigned.isListener) {
+            peer.roomId = "hangout";
+            peer.isMuted = true;
+            peer.isSpeaking = false;
+          } else {
+            peer.roomId = "home";
+            peer.isMuted = typeof msg.isMuted === "boolean" ? msg.isMuted : false;
+          }
         }
 
-        broadcastRoomState(requestedRoom);
+        broadcastLoungeState();
         broadcastGlobalSummary();
         return;
       }
 
       if (type === "room:leave") {
-        leaveCurrentRoom(peer);
+        leaveLounge(peer);
         broadcastGlobalSummary();
         return;
       }
 
       if (type === "room:seat") {
-        if (!peer.roomId) return;
+        if (!peer.inLounge) return;
         const targetSeat = typeof msg.seatId === "string" ? msg.seatId : null;
         if (targetSeat) {
-          const roomPeers = getRoomPeers(peer.roomId);
-          const occupied = roomPeers.some((p) => p.peerId !== peer.peerId && p.seatId === targetSeat);
+          if (!ALL_SEAT_IDS.has(targetSeat)) return;
+          const occupied = getLoungePeers().some(
+            (p) => p.peerId !== peer.peerId && p.seatId === targetSeat
+          );
           if (occupied) return;
         }
+
         peer.seatId = targetSeat;
+        if (targetSeat?.startsWith("talk-")) {
+          peer.roomId = "home";
+          peer.isMuted = false;
+        } else {
+          peer.roomId = "hangout";
+          peer.isMuted = true;
+          peer.isSpeaking = false;
+        }
+
         const serialized = serializePeerForRoom(peer);
-        for (const other of getRoomPeers(peer.roomId)) {
+        for (const other of getLoungePeers()) {
           safeSend(other.ws, {
             type: "room:peer-updated",
-            roomId: peer.roomId,
+            roomId: other.roomId ?? "home",
             peer: serialized,
           });
         }
@@ -500,12 +561,12 @@ async function startServer(): Promise<void> {
 
       if (type === "peer:update") {
         applyProfileUpdate(peer, msg);
-        if (peer.roomId) {
+        if (peer.inLounge) {
           const serialized = serializePeerForRoom(peer);
-          for (const other of getRoomPeers(peer.roomId)) {
+          for (const other of getLoungePeers()) {
             safeSend(other.ws, {
               type: "room:peer-updated",
-              roomId: peer.roomId,
+              roomId: other.roomId ?? "home",
               peer: serialized,
             });
           }
@@ -527,7 +588,7 @@ async function startServer(): Promise<void> {
       }
 
       if (type === "duo:queue-join") {
-        leaveCurrentRoom(peer);
+        leaveLounge(peer);
         leaveCurrentDuo(peer, true);
         removeFromQueue(peer.peerId);
 
@@ -619,8 +680,8 @@ async function startServer(): Promise<void> {
           encrypted: false,
         };
 
-        if (peer.roomId) {
-          for (const target of getRoomPeers(peer.roomId)) {
+        if (peer.inLounge) {
+          for (const target of getLoungePeers()) {
             safeSend(target.ws, {
               type: "chat:message",
               scope: "room",
@@ -653,10 +714,9 @@ async function startServer(): Promise<void> {
         const target = peers.get(targetPeerId);
         if (!target) return;
 
-        // Enforce strict room or duo isolation before relaying signaling
-        const sameRoom = Boolean(peer.roomId && target.roomId === peer.roomId);
+        const sameLounge = Boolean(peer.inLounge && target.inLounge);
         const sameDuo = Boolean(peer.duoRoomId && target.duoRoomId === peer.duoRoomId);
-        if (!sameRoom && !sameDuo) return;
+        if (!sameLounge && !sameDuo) return;
 
         safeSend(target.ws, {
           type: "rtc:signal",
@@ -670,20 +730,19 @@ async function startServer(): Promise<void> {
     ws.on("close", () => {
       removeFromQueue(peer.peerId);
       leaveCurrentDuo(peer, true);
-      leaveCurrentRoom(peer);
+      leaveLounge(peer);
       peers.delete(peer.peerId);
       broadcastGlobalSummary();
     });
   });
 
-  // Heartbeat cleanup for dropped connections
   const heartbeat = setInterval(() => {
     for (const [id, peer] of peers.entries()) {
       if (!peer.isAlive) {
         peer.ws.terminate();
         removeFromQueue(id);
         leaveCurrentDuo(peer, true);
-        leaveCurrentRoom(peer);
+        leaveLounge(peer);
         peers.delete(id);
         broadcastGlobalSummary();
         continue;

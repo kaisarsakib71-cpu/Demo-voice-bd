@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Menu, ShieldCheck, Shuffle } from "lucide-react";
+import { Menu, ShieldCheck } from "lucide-react";
 import type { AudioSettings, RoomId, UserProfile, ViewMode } from "@/src/types/voice";
 import { useVoiceClient } from "@/src/hooks/useVoiceClient";
 import { Sidebar } from "@/src/components/Sidebar";
@@ -11,6 +11,7 @@ import {
   ProfileModal,
   ReportModal,
   SettingsModal,
+  VoiceRoomsModal,
 } from "@/src/components/Modals";
 
 const DEFAULT_PROFILE: UserProfile = {
@@ -53,6 +54,7 @@ export default function App() {
   );
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [roomsModalOpen, setRoomsModalOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [e2eeModalOpen, setE2eeModalOpen] = useState(false);
@@ -61,11 +63,10 @@ export default function App() {
 
   const voice = useVoiceClient({ profile, audioSettings });
 
-  // Deep-link support (?room=hangout) on first load
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const roomParam = params.get("room") as RoomId | null;
-    if (roomParam && ["home", "hangout", "chill", "gaming"].includes(roomParam)) {
+    if (roomParam && ["home", "hangout"].includes(roomParam)) {
       voice.joinRoom(roomParam);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -78,19 +79,28 @@ export default function App() {
     voice.rooms.find((r) => r.id === voice.activeRoomId) ??
     voice.rooms[0] ?? {
       id: "home" as RoomId,
-      name: "Midnight Loft",
-      subtitle: "Open voice lounge",
-      ambientTag: "Open Lounge",
+      name: "Stranger Lounge",
+      subtitle: "Everyone can turn on their mic and talk live with strangers!",
+      ambientTag: "Mic On · Talk",
       onlineCount: voice.roomPeers.length,
       seatedCount: voice.roomPeers.filter((p) => p.seatId !== null).length,
     };
+
+  const handleSelectRoom = async (roomId: RoomId, autoMute?: boolean) => {
+    await voice.joinRoom(roomId);
+    if (autoMute === true && !voice.isMuted) {
+      voice.toggleMute();
+    } else if (autoMute === false && voice.isMuted) {
+      voice.toggleMute();
+    }
+  };
 
   const handleSaveProfile = (next: UserProfile) => {
     setProfile(next);
     try {
       window.localStorage.setItem("sl_profile_v1", JSON.stringify(next));
     } catch {
-      // ignore storage quota
+      // ignore
     }
     voice.updateServerProfile(next);
   };
@@ -105,7 +115,7 @@ export default function App() {
   };
 
   return (
-    <div className="flex h-[100dvh] w-full overflow-hidden bg-[#0B0E14] text-slate-100">
+    <div className="flex h-[100dvh] w-full overflow-hidden bg-[#181330] text-slate-900">
       <Sidebar
         rooms={voice.rooms}
         activeRoomId={voice.activeRoomId}
@@ -113,6 +123,7 @@ export default function App() {
         totalOnline={voice.totalOnline}
         queueCount={voice.queueCount}
         wsConnected={voice.wsConnected}
+        inVoiceCall={voice.inVoiceCall}
         myPeerId={voice.myPeerId}
         profile={profile}
         roomPeers={voice.roomPeers}
@@ -125,7 +136,8 @@ export default function App() {
         isSearchingDuo={voice.isSearchingDuo}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
-        onSelectRoom={(id) => voice.joinRoom(id)}
+        onSelectRoom={handleSelectRoom}
+        onOpenRoomsModal={() => setRoomsModalOpen(true)}
         onStartRandomDuo={() => voice.joinRandomDuo()}
         onToggleMute={() => voice.toggleMute()}
         onToggleDeafen={() => voice.toggleDeafen()}
@@ -134,105 +146,80 @@ export default function App() {
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenE2EEInfo={() => setE2eeModalOpen(true)}
         onOpenHelp={() => setHelpOpen(true)}
-        onDisconnectVoice={() => voice.leaveDuoToLounge()}
+        onDisconnectVoice={() => voice.disconnectVoice()}
+        onReconnectVoice={() => voice.reconnectVoice()}
       />
 
       <main className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
-        {/* Clean 3-Zone Top Header Bar */}
-        <header className="h-14 px-4 sm:px-6 border-b border-white/10 bg-[#11151F] flex items-center justify-between gap-8 shrink-0">
-          {/* Zone 1: Mobile Menu + Current Channel / Call Name */}
-          <div className="flex items-center gap-3 min-w-0">
+        {/* Duo Mode Header */}
+        <header
+          className={`${
+            viewMode === "lounge" ? "hidden" : "flex"
+          } h-13 px-4 border-b border-white/15 bg-slate-950/80 backdrop-blur-2xl items-center justify-between gap-4 shrink-0 text-white`}
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden p-2 -ml-2 rounded-lg text-slate-300 hover:bg-white/10 cursor-pointer"
-              aria-label="Open channels menu"
+              className="lg:hidden p-2 -ml-1 rounded-xl text-slate-200 hover:bg-white/10 cursor-pointer"
+              aria-label="Open menu"
             >
               <Menu className="w-5 h-5" />
             </button>
-            <span className="font-bold text-[15px] text-white whitespace-nowrap shrink-0">
-              {viewMode === "duo"
-                ? voice.duoMatch
-                  ? `Private Duo #${voice.duoMatch.roomNumber}`
-                  : "Random Matchmaking"
-                : activeRoom.name}
+            <span className="font-bold text-sm truncate">
+              {voice.duoMatch
+                ? `Private Duo #${voice.duoMatch.roomNumber}`
+                : "Random Matchmaking"}
             </span>
           </div>
 
-          {/* Zone 2: Clean Single-Line Nav Links */}
-          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-400">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setE2eeModalOpen(true)}
-              className="hover:text-white transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 cursor-pointer"
+              className="px-2.5 py-1.5 rounded-xl bg-emerald-500/20 border border-emerald-400/35 text-emerald-300 text-xs font-semibold flex items-center gap-1 cursor-pointer"
             >
-              <ShieldCheck className="w-4 h-4 text-emerald-400" />
-              <span>Encryption</span>
+              <ShieldCheck className="w-3.5 h-3.5" />
+              <span>E2EE</span>
             </button>
             <button
               type="button"
-              onClick={() => setSettingsOpen(true)}
-              className="hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              onClick={() => voice.leaveDuoToLounge()}
+              className="px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold cursor-pointer"
             >
-              Audio
+              Back to Lounge
             </button>
-            <button
-              type="button"
-              onClick={() => setProfileOpen(true)}
-              className="hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              Profile
-            </button>
-            <button
-              type="button"
-              onClick={() => setHelpOpen(true)}
-              className="hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              Guide
-            </button>
-          </nav>
-
-          {/* Zone 3: 1 Primary CTA */}
-          <div className="shrink-0">
-            {viewMode === "lounge" ? (
-              <button
-                type="button"
-                onClick={() => voice.joinRandomDuo()}
-                className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Shuffle className="w-3.5 h-3.5" />
-                <span>Join Random</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => voice.leaveDuoToLounge()}
-                className="px-4 py-2 rounded-lg bg-[#1C2333] hover:bg-[#262F45] border border-white/10 text-slate-100 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                Back to Lounge
-              </button>
-            )}
           </div>
         </header>
 
-        {/* Active Stage */}
         {viewMode === "lounge" ? (
           <LoungeStage
             room={activeRoom}
+            totalOnline={voice.totalOnline}
+            inVoiceCall={voice.inVoiceCall}
             myPeerId={voice.myPeerId}
+            profile={profile}
             peers={voice.roomPeers}
             peerMetrics={voice.peerMetrics}
             micActive={voice.micActive}
             isMuted={voice.isMuted}
             isDeafened={voice.isDeafened}
             isSpeaking={voice.isSpeaking}
+            micLevel={voice.micLevel}
             micError={voice.micError}
             pushToTalk={audioSettings.pushToTalk}
             pttPressed={voice.pttPressed}
             chatMessages={voice.chatMessages}
             onEnableMic={() => voice.startMicrophone()}
+            onToggleMute={() => voice.toggleMute()}
+            onToggleDeafen={() => voice.toggleDeafen()}
+            onDisconnectVoice={() => voice.disconnectVoice()}
+            onReconnectVoice={() => voice.reconnectVoice()}
             onSelectSeat={(seatId) => voice.selectSeat(seatId)}
-            onStartRandomDuo={() => voice.joinRandomDuo()}
+            onOpenRoomsModal={() => setRoomsModalOpen(true)}
+            onOpenMobileMenu={() => setMobileMenuOpen(true)}
+            onOpenSettings={() => setSettingsOpen(true)}
+            onOpenProfile={() => setProfileOpen(true)}
             onSendChat={(text) => voice.sendChatMessage(text)}
           />
         ) : (
@@ -263,6 +250,15 @@ export default function App() {
           />
         )}
       </main>
+
+      <VoiceRoomsModal
+        open={roomsModalOpen}
+        rooms={voice.rooms}
+        activeRoomId={voice.activeRoomId}
+        onSelectRoom={handleSelectRoom}
+        onStartRandomDuo={() => voice.joinRandomDuo()}
+        onClose={() => setRoomsModalOpen(false)}
+      />
 
       <SettingsModal
         open={settingsOpen}

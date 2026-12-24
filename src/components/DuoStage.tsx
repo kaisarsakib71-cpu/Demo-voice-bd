@@ -343,68 +343,70 @@ export function DuoStage({
           </div>
         </div>
 
-        {/* Bottom Duo Action Bar */}
-        <div className="relative z-10 flex flex-wrap items-center justify-center gap-2.5">
-          <button
-            type="button"
-            onClick={onToggleMute}
-            className={`px-4 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-2 cursor-pointer ${
-              isMuted || !micActive
-                ? "bg-rose-600 text-white"
-                : "bg-[#181F2E] hover:bg-[#222B40] border border-white/10 text-slate-100"
-            }`}
-          >
-            {isMuted || !micActive ? (
-              <MicOff className="w-4 h-4" />
-            ) : (
-              <Mic className="w-4 h-4 text-emerald-400" />
-            )}
-            <span>{isMuted || !micActive ? "Unmute Mic" : "Mic Live"}</span>
-          </button>
+        {/* Bottom Duo Black Glass Call Control Dock */}
+        <div className="relative z-10 flex justify-center">
+          <div className="inline-flex flex-wrap items-center justify-center gap-2 p-2 rounded-2xl bg-slate-950/78 backdrop-blur-2xl border border-white/15 shadow-[0_18px_45px_rgba(0,0,0,0.6)]">
+            <button
+              type="button"
+              onClick={onToggleMute}
+              className={`px-4 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-2 cursor-pointer ${
+                isMuted || !micActive
+                  ? "bg-rose-500/30 border border-rose-400/40 text-rose-200"
+                  : "bg-white/10 hover:bg-white/15 border border-white/10 text-slate-100"
+              }`}
+            >
+              {isMuted || !micActive ? (
+                <MicOff className="w-4 h-4" />
+              ) : (
+                <Mic className="w-4 h-4 text-emerald-400" />
+              )}
+              <span>{isMuted || !micActive ? "Unmute Mic" : "Mic Live"}</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              const pick = ICEBREAKERS[Math.floor(Math.random() * ICEBREAKERS.length)];
-              onSendIcebreaker(pick);
-            }}
-            className="px-4 py-2.5 rounded-lg bg-[#181F2E] hover:bg-[#222B40] border border-white/10 text-slate-100 text-xs font-semibold flex items-center gap-2 cursor-pointer"
-          >
-            <Sparkles className="w-4 h-4 text-amber-400" />
-            <span>Icebreaker</span>
-          </button>
+            <button
+              type="button"
+              onClick={() => {
+                const pick = ICEBREAKERS[Math.floor(Math.random() * ICEBREAKERS.length)];
+                onSendIcebreaker(pick);
+              }}
+              className="px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/10 text-slate-100 text-xs font-semibold flex items-center gap-2 cursor-pointer"
+            >
+              <Sparkles className="w-4 h-4 text-amber-400" />
+              <span>Icebreaker</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={handleRevealClick}
-            disabled={iRevealed}
-            className={`px-4 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-2 cursor-pointer ${
-              iRevealed
-                ? "bg-emerald-600/20 border border-emerald-500/40 text-emerald-300"
-                : "bg-[#181F2E] hover:bg-[#222B40] border border-white/10 text-slate-100"
-            }`}
-          >
-            <UserCheck className="w-4 h-4" />
-            <span>{iRevealed ? "Profile Shared" : "Reveal Profile"}</span>
-          </button>
+            <button
+              type="button"
+              onClick={handleRevealClick}
+              disabled={iRevealed}
+              className={`px-4 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-2 cursor-pointer ${
+                iRevealed
+                  ? "bg-emerald-500/25 border border-emerald-400/40 text-emerald-200"
+                  : "bg-white/10 hover:bg-white/15 border border-white/10 text-slate-100"
+              }`}
+            >
+              <UserCheck className="w-4 h-4" />
+              <span>{iRevealed ? "Profile Shared" : "Reveal Profile"}</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={onNextStranger}
-            className="px-4 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold flex items-center gap-2 cursor-pointer"
-          >
-            <SkipForward className="w-4 h-4" />
-            <span>Next Stranger</span>
-          </button>
+            <button
+              type="button"
+              onClick={onNextStranger}
+              className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold flex items-center gap-2 cursor-pointer"
+            >
+              <SkipForward className="w-4 h-4" />
+              <span>Next Stranger</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={onEndCall}
-            className="px-4 py-2.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold flex items-center gap-2 cursor-pointer"
-          >
-            <PhoneOff className="w-4 h-4" />
-            <span>End Call</span>
-          </button>
+            <button
+              type="button"
+              onClick={onEndCall}
+              className="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold flex items-center gap-2 cursor-pointer"
+            >
+              <PhoneOff className="w-4 h-4" />
+              <span>End Call</span>
+            </button>
+          </div>
         </div>
       </div>
 
