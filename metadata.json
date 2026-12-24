@@ -1,0 +1,6 @@
+{
+  "name": "Stranger Lounge",
+  "description": "End-to-end encrypted Discord-grade voice lounges and 1-on-1 random stranger voice chat.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
